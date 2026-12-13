@@ -1,7 +1,7 @@
 /* Artha 3.9 — investments + insurance. Data lives in the "Artha – My Investments" Google Sheet via the Apps Script API. */
 (()=>{
 "use strict";
-const APP_VERSION="3.13.5";
+const APP_VERSION="3.13.6";
 /* Personal details (banks, platforms, the Claude project link) come from the backend after sign-in, so this public code holds none. */
 const CFG=()=>(typeof DATA!=="undefined"&&DATA&&DATA.cfg)||{};
 const PROJECT_URL=()=>{ const u=safeUrl(CFG().project); return u==="#"?"https://claude.ai/projects":u; };
@@ -146,7 +146,8 @@ const isoNav=s=>{ const m=/^(\d{2})-(\d{2})-(\d{4})$/.exec(s||""); return m?`${m
 async function getJ(u){ const r=await fetch(u,{cache:"no-store"}); if(!r.ok) throw new Error("NAV service "+r.status); return r.json(); }
 /* funds the name search can't place on its own: pinned to their exact AMFI scheme (checked before the phone's cache) */
 const NAV_PIN=[[/edelweiss us technology/i,{code:148064,sn:"Edelweiss US Technology Equity Fund of Fund - Regular Plan - Growth"}],   // held in the Regular plan
-  [/zerodha.*large ?midcap ?250/i,{code:152156,sn:"Zerodha CASE Nifty LargeMidcap 250 Index Fund - Direct Plan - Growth Option"}]];
+  [/zerodha.*large ?midcap ?250/i,{code:152156,sn:"Zerodha CASE Nifty LargeMidcap 250 Index Fund - Direct Plan - Growth Option"}],
+  [/motilal oswal midcap/i,{code:127042,sn:"Motilal Oswal Midcap Fund - Direct Plan - Growth"}]];   // the search only offers Large and Midcap / Midcap 150 Index
 /* find the Direct · Growth scheme code for a fund name (Regular when the name says so; cached on this phone) */
 async function schemeOf(name){ const k=keyName(name), pin=NAV_PIN.find(([re])=>re.test(name));
   if(pin){ if(!NAVMAP[k]||NAVMAP[k].code!==pin[1].code){ NAVMAP[k]=pin[1]; store.set("navmap",NAVMAP); } return pin[1]; }

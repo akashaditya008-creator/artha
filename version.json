@@ -1,1 +1,1 @@
-{"v": "3.13.5", "note": "Mutual fund values: Edelweiss US Tech priced on its Regular plan, Zerodha LargeMidcap 250 now gets a live NAV, and funds whose NAV went stale (SBI Contra, UTI Nifty 50 and others) refresh again"}
+{"v": "3.13.6", "note": "Motilal Oswal Midcap priced on the right fund (it was reading Motilal Oswal Large and Midcap); Edelweiss US Tech on its Regular plan, Zerodha LargeMidcap 250 gets a live NAV, and stale NAVs (SBI Contra, UTI Nifty 50 and others) refresh again"}
