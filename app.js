@@ -1,7 +1,7 @@
 /* Artha 3.9 — investments + insurance. Data lives in the "Artha – My Investments" Google Sheet via the Apps Script API. */
 (()=>{
 "use strict";
-const APP_VERSION="3.13.4";
+const APP_VERSION="3.13.5";
 /* Personal details (banks, platforms, the Claude project link) come from the backend after sign-in, so this public code holds none. */
 const CFG=()=>(typeof DATA!=="undefined"&&DATA&&DATA.cfg)||{};
 const PROJECT_URL=()=>{ const u=safeUrl(CFG().project); return u==="#"?"https://claude.ai/projects":u; };
@@ -144,25 +144,34 @@ const MFAPI="https://api.mfapi.in/mf";
 const navWords=s=>String(s||"").toLowerCase().replace(/[^a-z0-9& ]/g," ").split(/\s+/).filter(w=>w&&!/^(direct|growth|plan|fund|option|the|regular|idcw|ltd|limited|scheme)$/.test(w));
 const isoNav=s=>{ const m=/^(\d{2})-(\d{2})-(\d{4})$/.exec(s||""); return m?`${m[3]}-${m[2]}-${m[1]}`:""; };
 async function getJ(u){ const r=await fetch(u,{cache:"no-store"}); if(!r.ok) throw new Error("NAV service "+r.status); return r.json(); }
-/* find the Direct · Growth scheme code for a fund name (cached on this phone) */
-async function schemeOf(name){ const k=keyName(name); if(NAVMAP[k]) return NAVMAP[k];
-  const want=navWords(name); let L=[];
-  for(const n of [5,4,3]){ const q=want.slice(0,n).join(" "); if(!q) break; try{ L=await getJ(MFAPI+"/search?q="+encodeURIComponent(q)); }catch(e){ throw e; } if(L&&L.length) break; }
-  const ok=(L||[]).filter(x=>/direct/i.test(x.schemeName)&&/growth/i.test(x.schemeName)&&!/idcw|dividend|bonus|payout|reinvest/i.test(x.schemeName));
+/* funds the name search can't place on its own: pinned to their exact AMFI scheme (checked before the phone's cache) */
+const NAV_PIN=[[/edelweiss us technology/i,{code:148064,sn:"Edelweiss US Technology Equity Fund of Fund - Regular Plan - Growth"}],   // held in the Regular plan
+  [/zerodha.*large ?midcap ?250/i,{code:152156,sn:"Zerodha CASE Nifty LargeMidcap 250 Index Fund - Direct Plan - Growth Option"}]];
+/* find the Direct · Growth scheme code for a fund name (Regular when the name says so; cached on this phone) */
+async function schemeOf(name){ const k=keyName(name), pin=NAV_PIN.find(([re])=>re.test(name));
+  if(pin){ if(!NAVMAP[k]||NAVMAP[k].code!==pin[1].code){ NAVMAP[k]=pin[1]; store.set("navmap",NAVMAP); } return pin[1]; }
+  if(NAVMAP[k]) return NAVMAP[k];
+  const want=navWords(name), reg=/\bregular\b/i.test(name); let L=[];
+  for(const n of [5,4,3,2]){ const q=want.slice(0,n).join(" "); if(!q) break; try{ L=await getJ(MFAPI+"/search?q="+encodeURIComponent(q)); }catch(e){ throw e; } if(L&&L.length) break; }
+  const ok=(L||[]).filter(x=>(reg?/regular/i.test(x.schemeName):/direct/i.test(x.schemeName))&&/growth/i.test(x.schemeName)&&!/idcw|dividend|bonus|payout|reinvest/i.test(x.schemeName));
   let best=null, bs=-1; ok.forEach(x=>{ const w=navWords(x.schemeName), hit=want.filter(t=>w.includes(t)).length, sc=hit-0.1*Math.max(0,w.length-hit); if(sc>bs){ bs=sc; best=x; } });
   if(!best||bs<Math.min(2,want.length)) return null;
   NAVMAP[k]={code:best.schemeCode,sn:best.schemeName}; store.set("navmap",NAVMAP); return NAVMAP[k]; }
-/* latest NAV for every fund held; quiet on failure (the last known price stays) */
-async function refreshNavs(force){ if(NAVBUSY||!M) return; const day=TODAY(), fresh=!force&&store.get("navDay","")===day;
-  const F=[...new Map(M.hold.filter(h=>h.asset==="Mutual Funds").map(h=>[keyName(h.name),h.name])).entries()].filter(([k])=>!fresh||!NAV[k]); if(!F.length) return;
+/* latest NAV for one scheme. mfapi's CDN keeps some schemes' answers without the cross-site (CORS) header, which the browser
+   then blocks — the date in the address asks for a fresh copy. Falls back to the full history (newest first). */
+const nap=ms=>new Promise(r=>setTimeout(r,ms));
+async function latestNav(code){ const q="?d="+TODAY(); for(const u of [MFAPI+"/"+code+"/latest"+q,MFAPI+"/"+code+q]){ try{ const j=await getJ(u), e=j&&j.data&&j.data[0]; if(e&&+e.nav>0) return e; }catch(e){} await nap(400); } return null; }
+/* latest NAV for every fund held; quiet on failure (the last known price stays). A NAV more than 4 days old is fetched again even on the same day */
+async function refreshNavs(force){ if(NAVBUSY||!M) return; const day=TODAY(), fresh=!force&&store.get("navDay","")===day, old=x=>!x||!x.d||(dOf(day)-dOf(x.d))/864e5>4;
+  const F=[...new Map(M.hold.filter(h=>h.asset==="Mutual Funds").map(h=>[keyName(h.name),h.name])).entries()].filter(([k,name])=>!fresh||old(NAV[k])||(NAV[k].code!==((NAV_PIN.find(([re])=>re.test(name))||[])[1]||NAV[k]).code)); if(!F.length) return;
   NAVBUSY=true; let n=0;
-  try{ for(let i=0;i<F.length;i+=5) await Promise.all(F.slice(i,i+5).map(async([k,name])=>{ try{ const s=await schemeOf(name); if(!s) return; const j=await getJ(MFAPI+"/"+s.code+"/latest"), e=j&&j.data&&j.data[0];
-        if(e&&+e.nav>0){ NAV[k]={nav:+e.nav,d:isoNav(e.date)||day,code:s.code,sn:s.sn}; n++; } }catch(e){} }));
+  try{ for(let i=0;i<F.length;i+=2){ await Promise.all(F.slice(i,i+2).map(async([k,name])=>{ try{ const s=await schemeOf(name); if(!s) return; const e=await latestNav(s.code);
+        if(e&&+e.nav>0){ NAV[k]={nav:+e.nav,d:isoNav(e.date)||day,code:s.code,sn:s.sn}; n++; } }catch(e){} })); await nap(250); }
   } finally { NAVBUSY=false; }
   if(n){ store.set("nav",NAV); store.set("navDay",day); refresh(); } }
 /* NAV on (or just before) a date — used when an order has no units */
 async function navOn(name,iso){ const s=await schemeOf(name); if(!s) throw new Error("fund not found");
-  const j=await getJ(MFAPI+"/"+s.code), D=(j&&j.data)||[]; for(const e of D){ const d=isoNav(e.date); if(d&&d<=iso&&+e.nav>0) return {nav:+e.nav,d}; }
+  const j=await getJ(MFAPI+"/"+s.code+"?d="+TODAY()), D=(j&&j.data)||[]; for(const e of D){ const d=isoNav(e.date); if(d&&d<=iso&&+e.nav>0) return {nav:+e.nav,d}; }
   throw new Error("no NAV"); }
 /* Groww equity delivery charges (estimate, used only when the net amount isn't typed) */
 function estCharges(side,val){ if(!(val>0)) return 0; const brk=Math.max(5,Math.min(20,val*0.001)), stt=val*0.001, exc=val*0.0000297, sebi=val*1e-6, stamp=side==="B"?val*0.00015:0, gst=0.18*(brk+exc+sebi), dp=side==="S"?15.93:0;
