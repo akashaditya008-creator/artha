@@ -24,6 +24,9 @@ LED = [
     ["L0006", "2024-09-01", "Spardha", "Wint · Spardha", "Bonds", "Repayment", "Sample Finserv Secured NCD Series 4", "", "", "", -9000, "Bank", ""],
     ["L0007", "2021-04-01", "Aditya", "Protean · Aditya", "Others", "Buy", "NPS Tier 1", "", "", "", 5900, "Bank", "nps"],
     ["L0008", "2025-02-01", "Aditya", "Insurance", "Insurance", "Premium", "Term insurance", "", "", "", 9000, "Bank", "term"],
+    # two bonds with a repayment due: Aditya's money in Spardha's account, and one in his own account
+    ["L0012", "2025-09-01", "Aditya", "Wint · Spardha", "Bonds", "Buy", "Sample Bond A", "", "", "", 20000, "Bank", ""],
+    ["L0013", "2025-09-01", "Aditya", "Wint · Aditya", "Bonds", "Buy", "Sample Bond B", "", "", "", 20000, "Bank", ""],
     ["L0011", "2026-08-14", "Aditya", "Insurance", "Insurance", "Premium", "Term insurance", "", "", "", 9000, "Bank", "term"],
 ]
 LONG = "Third-party liability (under the separate Sample General policy) when the bike is used for commercial hire or reward"
@@ -48,6 +51,8 @@ REC = [
     # term life read by Claude: its sum assured counts in total cover, its premium and due day drive the term card
     ["pterm:term", "pterm", {"pol": "pol-term", "start": "2021-08-14", "end": "2061-08-13", "cover": 10000000, "premium": 18000, "insurer": "Test Life",
         "highlights": ["Pure term plan"], "fields": {"Nominee": "Test"}}],
+    ["bond:Wint · Spardha|Sample Bond A", "bond", {"sched": [{"d": "2026-09-01", "p": 20000, "i": 900}]}],
+    ["bond:Wint · Aditya|Sample Bond B", "bond", {"sched": [{"d": "2026-09-02", "p": 20000, "i": 900}]}],
     ["inbox:1", "inbox", {"kind": "bond", "title": "Bond screenshots", "status": "new", "at": "2026-11-09T10:00", "files": []}],
 ]
 DATA = {"v": 3, "at": "2026-11-09T08:00:00.000Z", "url": "https://docs.google.com/x", "led": LED, "rec": REC, "files": "",
@@ -149,7 +154,12 @@ def main():
         for d in ["dVals", "dTds", "dChg", "dNps", "dIns", "dInbox"]:
             click("#menuBtn"); pg.wait_for_timeout(300); click("#" + d); look(f"Menu › {d[1:]}")
             close_all()
-        click("#bellBtn"); look("Notifications"); back()
+        click("#bellBtn"); look("Notifications")
+        bell = pg.evaluate("[...document.querySelectorAll('#eBox [data-pr] .m')].map(e=>e.textContent)")
+        ok_ = bell == ["Due 1 Sep 2026 · Choti", "Due 2 Sep 2026 · Aditya"]
+        print(("PASS" if ok_ else "FAIL") + f" repayments in the bell name the account holder, not whose money it is ({bell})")
+        if not ok_: FAIL.append(f"repayments in the bell do not name the account holder: {bell}")
+        back()
         def start_add(mode="in"):
             close_all(); pg.wait_for_timeout(500)
             click("#addBtn"); pg.wait_for_timeout(400)

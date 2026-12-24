@@ -1,7 +1,7 @@
 /* Artha 3.9 — investments + insurance. Data lives in the "Artha – My Investments" Google Sheet via the Apps Script API. */
 (()=>{
 "use strict";
-const APP_VERSION="3.13.7";
+const APP_VERSION="3.13.8";
 /* Personal details (banks, platforms, the Claude project link) come from the backend after sign-in, so this public code holds none. */
 const CFG=()=>(typeof DATA!=="undefined"&&DATA&&DATA.cfg)||{};
 const PROJECT_URL=()=>{ const u=safeUrl(CFG().project); return u==="#"?"https://claude.ai/projects":u; };
@@ -126,6 +126,7 @@ const avColor=s=>{ let h=0; for(const ch of String(s)) h=(h*31+ch.charCodeAt(0))
 
 /* ---------- model: one Ledger. Every entry = date · whose money · account · asset · type · name · qty · price · amount ---------- */
 const WHOS=["Aditya","Spardha"], WHOC={Aditya:"#5B8CFF",Spardha:"#E86CC8"};
+const nickOf=n=>n==="Spardha"?"Choti":n;   // short name for the narrow rows in the bell
 const ACCT0=()=>Array.isArray(CFG().acct0)?CFG().acct0.map(String):[];
 const whoVia=(who,a)=>{ if(!/ · /.test(a||"")) return (who?who+" · ":"")+String(a||""); const h=holderOf(a), p=platOf(a); return !who||h===who?`${h} on ${p}`:`${who}'s money on ${h}'s ${p}`; },
 prettyAcct=a=>/ · /.test(a||"")?String(a).replace(" · "," (")+")":String(a||""), holderOf=a=>/spardha/i.test(a)?"Spardha":"Aditya", platOf=a=>String(a||"").split(" · ")[0];
@@ -757,7 +758,7 @@ function bellItems(){ const due=dueItems("all"), soon=soonItems("all",30), ib=re
 function paintBell(){ if(!M) return; const B=bellItems(); $("bellN").hidden=!B.n; $("bellN").textContent=B.n>9?"9+":B.n; $("bellBtn").classList.toggle("ring",B.n>0);
   $("dInboxS").innerHTML=recs("inbox").some(r=>r.d.status==="new")?`<span class="tag due">${recs("inbox").filter(r=>r.d.status==="new").length} waiting</span>`:"›"; }
 function openBell(){ const B=bellItems(), wait=B.ib.filter(r=>r.d.status==="new"), ready=B.ib.filter(r=>r.d.status==="ready");
-  const row=(x,tag)=>`<button class="hl" data-pr="${esc(x.b.key)}|${esc(x.e.d)}"><span class="av" style="background:${tag==="due"?"var(--accent)":CLS.Bonds.col};color:#111">${dOf(x.e.d).getDate()}</span><div style="min-width:0"><div class="n">${esc(x.b.name)}</div><div class="m">${tag==="due"?"Due "+fmtD(x.e.d)+" · did it arrive?":"Due "+fmtD(x.e.d)}</div></div><div class="r"><b class="num">${x.e.a?money(x.e.a,true):"—"}</b><small>${tag==="due"?`<span class="tag due">Confirm</span>`:"expected"}</small></div></button>`;
+  const row=(x,tag)=>`<button class="hl" data-pr="${esc(x.b.key)}|${esc(x.e.d)}"><span class="av" style="background:${tag==="due"?"var(--accent)":CLS.Bonds.col};color:#111">${dOf(x.e.d).getDate()}</span><div style="min-width:0"><div class="n">${esc(x.b.name)}</div><div class="m">Due ${fmtD(x.e.d)} · ${esc(nickOf(holderOf(x.b.acct)))}</div></div><div class="r"><b class="num">${x.e.a?money(x.e.a,true):"—"}</b><small>${tag==="due"?`<span class="tag due">Confirm</span>`:"expected"}</small></div></button>`;
   let h=`<div class="t big">Needs attention</div>`;
   if(B.dc.length) h+=`<div class="gh"><span>Data checks · phone vs sheet</span><b class="num">${B.dc.length}</b></div><div class="list">${B.dc.map(x=>`<button class="hl" data-dc="${esc(x.id)}"><span class="av" style="background:${x.sev==="bad"?"#FF5D73":"var(--accent)"};color:#111">${svgI("check","#111",18)}</span><div style="min-width:0"><div class="n">${esc(x.title)}</div><div class="m">${esc(x.sub)}</div></div><div class="r"><small><span class="tag ${x.sev==="bad"?"bad":"due"}">${x.sev==="bad"?"Fix":"Check"}</span></small></div></button>`).join("")}</div>`;
   if(B.ca.length) h+=`<div class="gh"><span>Corporate actions to apply</span><b class="num">${B.ca.length}</b></div><button class="ai" id="bCA">${svgI("spark","var(--neon2)")}<span><b>${esc([...new Set(B.ca.map(x=>CA_KIND[x.a.kind]+" · "+x.a.to))].join(", "))}</b><small>${B.ca.length} holding${B.ca.length>1?"s":""} · moves the purchase cost as announced</small></span></button>`;
