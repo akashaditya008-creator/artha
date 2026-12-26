@@ -1,7 +1,7 @@
 /* Artha 3.9 — investments + insurance. Data lives in the "Artha – My Investments" Google Sheet via the Apps Script API. */
 (()=>{
 "use strict";
-const APP_VERSION="3.13.6";
+const APP_VERSION="3.13.8";
 /* Personal details (banks, platforms, the Claude project link) come from the backend after sign-in, so this public code holds none. */
 const CFG=()=>(typeof DATA!=="undefined"&&DATA&&DATA.cfg)||{};
 const PROJECT_URL=()=>{ const u=safeUrl(CFG().project); return u==="#"?"https://claude.ai/projects":u; };
@@ -21,17 +21,24 @@ function load3D(){ if(ready3D) return ready3D; const one=(src,sri)=>new Promise(
   return ready3D=one("three.min.js",sri).then(()=>one("scene.js?v="+APP_VERSION)).then(()=>{ if(window.Scene3D) S3=window.Scene3D; else { const c=$("bg3d"); if(c) c.remove(); } return S3.ok; },()=>false); }
 const idle=fn=>window.requestIdleCallback?requestIdleCallback(fn,{timeout:1500}):setTimeout(fn,350);
 
-/* ---------- endpoint (only from the private setup link) ---------- */
-function takeLink(s){ const m=/[#&?]k=([\w-]{20,})/.exec(s||"")||/\/macros\/s\/([\w-]{20,})\//.exec(s||""); if(!m) return false; store.set("api","https://script.google.com/macros/s/"+m[1]+"/exec"); return true; }
-if(takeLink(location.hash)) history.replaceState(null,"",location.pathname+location.search);
-/* The backend address is built in, so a new phone needs no setup link: open Artha, sign in with Google, and the backend lets in
-   only the allowed accounts. (A setup link still works and wins, for another family or a moved backend.) */
+/* ---------- endpoint ----------
+   The backend address is built in, so a new phone needs no setup link: open Artha, sign in with Google, and the backend lets in
+   only the allowed accounts. A setup link (…/#k=<deployment id>) can still move this phone to another family's backend, but only
+   after a clear yes, and the phone then starts clean: signed out, with no saved copy carried over. */
 const HOME_API="https://script.google.com/macros/s/AKfycbyQ6Nj8b9icyxlT_Pk-dbPr9RnEJOPo4ZTDoDY9Z1WHbBxypIlq3sG8svOdq5w1WrA/exec";
 const API=()=>store.get("api","")||HOME_API, PW=()=>store.get("tok","");
+{ const m=/[#&?]k=([\w-]{20,})/.exec(location.hash||"");
+  if(m){ history.replaceState(null,"",location.pathname+location.search); const to="https://script.google.com/macros/s/"+m[1]+"/exec";
+    if(to!==API()){
+      if(store.get("outbox",[]).length||store.get("failed",[]).length) alert("This setup link was not used: some entries on this phone are not in the sheet yet. Go online and clear them from the bell first, then open the link again.");
+      else if(confirm("This link connects Artha to a different sheet, and you will have to sign in again.\n\nPress Cancel unless Aditya gave you this link to set up this phone.")){
+        ["tok","me","email","cache","cacheAt","issues","snap"].forEach(k=>{ try{ localStorage.removeItem("artha:"+k); }catch(e){} }); store.set("api",to); } } } }
 try{ localStorage.removeItem("artha:pass"); }catch(e){} // the old family passcode is no longer used
-function call(action,extra){
-  return fetch(API(),{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({action,pass:PW()},extra||{}))})
-    .then(r=>r.json(),()=>{ const x=new Error("Couldn't reach Google just now. Check your internet."); x.net=true; throw x; })
+const netErr=()=>{ const x=new Error("Couldn't reach Google just now. Check your internet."); x.net=true; return x; };
+/* reading the sheet gives up after 60 s, so a dead connection can't block every later sync; saves are never cut off */
+function call(action,extra){ const ctl=action==="get"?new AbortController():null, lim=ctl&&setTimeout(()=>ctl.abort(),60000);
+  return fetch(API(),{method:"POST",signal:ctl?ctl.signal:undefined,headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({action,pass:PW()},extra||{}))})
+    .then(r=>r.json().catch(e=>{ if(ctl&&ctl.signal.aborted) throw netErr(); throw e; }),()=>{ throw netErr(); }).finally(()=>clearTimeout(lim))
     .then(r=>{ if(r&&r.ok) return r.d; throw new Error((r&&r.m)||"Couldn't reach the sheet."); });
 }
 
@@ -119,6 +126,7 @@ const avColor=s=>{ let h=0; for(const ch of String(s)) h=(h*31+ch.charCodeAt(0))
 
 /* ---------- model: one Ledger. Every entry = date · whose money · account · asset · type · name · qty · price · amount ---------- */
 const WHOS=["Aditya","Spardha"], WHOC={Aditya:"#5B8CFF",Spardha:"#E86CC8"};
+const nickOf=n=>n==="Spardha"?"Choti":n;   // short name for the narrow rows in the bell
 const ACCT0=()=>Array.isArray(CFG().acct0)?CFG().acct0.map(String):[];
 const whoVia=(who,a)=>{ if(!/ · /.test(a||"")) return (who?who+" · ":"")+String(a||""); const h=holderOf(a), p=platOf(a); return !who||h===who?`${h} on ${p}`:`${who}'s money on ${h}'s ${p}`; },
 prettyAcct=a=>/ · /.test(a||"")?String(a).replace(" · "," (")+")":String(a||""), holderOf=a=>/spardha/i.test(a)?"Spardha":"Aditya", platOf=a=>String(a||"").split(" · ")[0];
@@ -267,7 +275,7 @@ function build(){
   }
   const ul=[...units.values()].filter(u=>u.h!=="Term"&&(u.T.length||u.V.length));
   const accts=[...new Set(ACCT0().concat(rows.map(r=>r.acct)).filter(a=>a&&a!=="Insurance"))];
-  M={units:ul,tx,hold,bonds,today,rec,accts,url:D.url||"",gid:D.gid||0,files:D.files||"",term:term.length?{name:"Term plan",T:term}:null,v3:D===DATA,rows};
+  M={units:ul,tx,hold,bonds,today,rec,accts,url:D.url||"",gid:D.gid||0,files:D.files||"",term:term.length?{name:"Term plan",T:term}:null,v3:D===DATA,rows,memo:new Map()};
 }
 
 /* "Other" items inside one unit, each with its own rate from its record */
@@ -277,7 +285,10 @@ function othItemsOf(u,rec,today){ const m=new Map(); u.T.forEach(t=>{ const k=t.
       const yrs=t.date?Math.max(0,days(t.date,end))/365:0, g=r>0?(n?Math.pow(1+r/n,n*yrs):1+r*yrs):1; cur+=t.amt*g; });
     return {name,acct:u.acct,who:u.who,T:L,put,back,cur:Math.max(0,cur),rate:+d.rate||0,comp:d.comp,end:d.end||"",ret:d.ret||"",first:first(L)}; }); }
 const okWho=(w,who)=>!who||who==="all"||w===who;
-function agg(h,who){
+/* the same figures are asked for many times in one redraw: work each out once per copy of the data (build() makes a new M) */
+const once=(k,f)=>M.memo.has(k)?M.memo.get(k):(M.memo.set(k,f()),M.memo.get(k));
+const agg=(h,who)=>once("a|"+h+"|"+(who||"all"),()=>aggOf(h,who)), totals=who=>once("t|"+(who||WHO),()=>totalsOf(who));
+function aggOf(h,who){
   const U=M.units.filter(u=>u.h===h&&okWho(u.who,who));
   const r={h,who,U,cur:SUM(U,u=>u.cur),inv:SUM(U,u=>u.inv),out:SUM(U,u=>u.out),net:SUM(U,u=>u.net),gain:null,x:null,asof:"",n:SUM(U,u=>u.T.length)};
   const V=U.filter(u=>u.valued);
@@ -319,7 +330,7 @@ const isOpen=el=>!el.hidden&&!el.classList.contains("bye");
 let VIEW=store.get("view","chart"), OPENC=new Set(), FACE=0, SCOPE="all", RANGE=store.get("range","All"), FLOWG=store.get("flowg","FY");
 const calm=()=>document.documentElement.classList.contains("calm");
 function homeGroups(who){ return HOME.map(h=>({h,r:agg(h,who||WHO)})).filter(x=>x.r.cur>0||x.r.U.length); }
-function totals(who){ const G=homeGroups(who), R=G.map(x=>x.r);
+function totalsOf(who){ const G=homeGroups(who), R=G.map(x=>x.r);
   const put=SUM(R,r=>r.put), cur=SUM(R,r=>r.cur), gs=R.filter(r=>r.gain!=null), gain=SUM(gs,r=>r.gain);
   const f=[]; R.forEach(r=>{ if(r.h==="Bonds"){ bondsFor(who||WHO).forEach(b=>{ b.rows.concat(b.reps).forEach(t=>{ if(t.date) f.push([t.date,-t.amt]); }); b.open.forEach(e=>{ if(e.a>0) f.push([e.d>M.today?e.d:M.today,e.a]); }); }); }
     else r.U.forEach(u=>{ if(u.valued) f.push(...u.flows); }); });
@@ -747,7 +758,7 @@ function bellItems(){ const due=dueItems("all"), soon=soonItems("all",30), ib=re
 function paintBell(){ if(!M) return; const B=bellItems(); $("bellN").hidden=!B.n; $("bellN").textContent=B.n>9?"9+":B.n; $("bellBtn").classList.toggle("ring",B.n>0);
   $("dInboxS").innerHTML=recs("inbox").some(r=>r.d.status==="new")?`<span class="tag due">${recs("inbox").filter(r=>r.d.status==="new").length} waiting</span>`:"›"; }
 function openBell(){ const B=bellItems(), wait=B.ib.filter(r=>r.d.status==="new"), ready=B.ib.filter(r=>r.d.status==="ready");
-  const row=(x,tag)=>`<button class="hl" data-pr="${esc(x.b.key)}|${esc(x.e.d)}"><span class="av" style="background:${tag==="due"?"var(--accent)":CLS.Bonds.col};color:#111">${dOf(x.e.d).getDate()}</span><div style="min-width:0"><div class="n">${esc(x.b.name)}</div><div class="m">${tag==="due"?"Due "+fmtD(x.e.d)+" · did it arrive?":"Due "+fmtD(x.e.d)}</div></div><div class="r"><b class="num">${x.e.a?money(x.e.a,true):"—"}</b><small>${tag==="due"?`<span class="tag due">Confirm</span>`:"expected"}</small></div></button>`;
+  const row=(x,tag)=>`<button class="hl" data-pr="${esc(x.b.key)}|${esc(x.e.d)}"><span class="av" style="background:${tag==="due"?"var(--accent)":CLS.Bonds.col};color:#111">${dOf(x.e.d).getDate()}</span><div style="min-width:0"><div class="n">${esc(x.b.name)}</div><div class="m">Due ${fmtD(x.e.d)} · ${esc(nickOf(holderOf(x.b.acct)))}</div></div><div class="r"><b class="num">${x.e.a?money(x.e.a,true):"—"}</b><small>${tag==="due"?`<span class="tag due">Confirm</span>`:"expected"}</small></div></button>`;
   let h=`<div class="t big">Needs attention</div>`;
   if(B.dc.length) h+=`<div class="gh"><span>Data checks · phone vs sheet</span><b class="num">${B.dc.length}</b></div><div class="list">${B.dc.map(x=>`<button class="hl" data-dc="${esc(x.id)}"><span class="av" style="background:${x.sev==="bad"?"#FF5D73":"var(--accent)"};color:#111">${svgI("check","#111",18)}</span><div style="min-width:0"><div class="n">${esc(x.title)}</div><div class="m">${esc(x.sub)}</div></div><div class="r"><small><span class="tag ${x.sev==="bad"?"bad":"due"}">${x.sev==="bad"?"Fix":"Check"}</span></small></div></button>`).join("")}</div>`;
   if(B.ca.length) h+=`<div class="gh"><span>Corporate actions to apply</span><b class="num">${B.ca.length}</b></div><button class="ai" id="bCA">${svgI("spark","var(--neon2)")}<span><b>${esc([...new Set(B.ca.map(x=>CA_KIND[x.a.kind]+" · "+x.a.to))].join(", "))}</b><small>${B.ca.length} holding${B.ca.length>1?"s":""} · moves the purchase cost as announced</small></span></button>`;
@@ -1492,7 +1503,7 @@ function celebrate(title,sub,o){ o=o||{}; const quiet=!!o.out, big=!quiet&&o.amt
     if(k<2.3) requestAnimationFrame(step); else c.remove(); }; requestAnimationFrame(step); }
 
 /* ---------- sync ---------- */
-let loading=false, flushing=false, PAINTED=false;
+let loading=false, flushing=false, SERVED=0, PAINTED=false;
 function setSync(kind,txt){ $("syncLine").className=kind||""; $("syncTxt").textContent=txt; }
 const fmtWhen=t=>{ if(!t) return "never"; const m=Math.round((Date.now()-t)/6e4); return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":new Date(t).toLocaleDateString("en-IN",{day:"numeric",month:"short"}); };
 const liveLine=()=>`Synced ${fmtWhen(CACHE_AT)}`+(OUT.length?` · ${OUT.length} waiting`:"")+(FAILED.length?` · ${FAILED.length} not saved`:"")+(CHECKS().length?" · check the bell":"");
@@ -1508,32 +1519,31 @@ function errText(e){ const m=String(e&&e.message||e||"");
   if(/SIGNIN/.test(m)){ store.set("tok",""); askPass(m.replace(/^SIGNIN:\s*/,"")); return "Please sign in."; }
   if(/Locked/.test(m)){ if(!$("gate").hidden) $("gErr").textContent=m; return m; } return m||"Couldn't reach Google just now."; }
 const ACTION={add:"add",edit:"edit",del:"del",rec:"rec",cal:"cal"};
-function flush(){ if(flushing||!PW()||!API()||!OUT.length) return;
+function flush(){ if(flushing||!PW()||!OUT.length) return;
   if(DATA&&DATA.v!==3){ setSync("warn","Waiting for the Artha backend update · "+OUT.length+" saved on this phone"); return; }
   const it=OUT[0]; if(!ACTION[it.kind]){ OUT.shift(); saveOut(); flush(); return; }
   flushing=true;
   const e=it.kind==="add"?{rows:it.rows,rid:it.rid}:it.kind==="del"?{id:it.id,rid:it.rid}:it.kind==="edit"?{id:it.id,row:it.row,rid:it.rid}:{ops:it.ops,rid:it.rid};
   if(!it.at){ it.at=Date.now(); saveOut(); }
-  call(ACTION[it.kind],{e}).then(d=>{ flushing=false; OUT.splice(OUT.indexOf(it),1); saveOut(); verifyWrite(it,d); applyData(d); flush(); },x=>{ flushing=false; const m=String(x&&x.message||x);
+  call(ACTION[it.kind],{e}).then(d=>{ flushing=false; SERVED++; OUT.splice(OUT.indexOf(it),1); saveOut(); verifyWrite(it,d); applyData(d); flush(); },x=>{ flushing=false; const m=String(x&&x.message||x);
     if(x&&x.net){ setSync("warn",`Offline · ${OUT.length} waiting to sync`); return; } if(/SIGNIN|Locked/.test(m)){ setSync("warn",errText(x)); return; }
     if(/Unknown action/i.test(m)){ setSync("warn","Waiting for the Artha backend update · "+OUT.length+" saved on this phone"); return; }
     /* the sheet refused it: keep it on this phone (bell › Data checks) instead of losing it */
     OUT.splice(OUT.indexOf(it),1); saveOut(); FAILED.push(Object.assign({},it,{err:m,failedAt:Date.now()})); saveFailed(); refresh(); showToast(`Not saved: ${m} · kept in the bell to retry`,7000); flush(); }); }
 
 addEventListener("online",()=>{ flush(); pull(); });
-function pull(){ if(loading) return Promise.resolve(); if(!API()){ askPass(null,true); return Promise.resolve(); } if(!PW()){ askPass(); return Promise.resolve(); } flush(); loading=true;
+function pull(){ if(loading) return Promise.resolve(); if(!PW()){ askPass(); return Promise.resolve(); } flush(); loading=true; const seen=SERVED;
   setSync("busy",DATA?`Synced ${fmtWhen(CACHE_AT)} · updating…`:"Loading your sheet…");
   /* the backend answers with a few bytes ("same") when nothing changed since the copy this phone holds */
-  return call("get",{e:{stamp:(DATA&&DATA.stamp)||""}}).then(d=>{ loading=false; applyData(d); flush(); },e=>{ loading=false; const m=errText(e);
+  return call("get",{e:{stamp:(DATA&&DATA.stamp)||""}}).then(d=>{ loading=false;
+    /* a save that finished while this read was on its way already brought a newer copy: the older one must not replace it */
+    if(seen!==SERVED) setSync(OUT.length||FAILED.length?"warn":"live",liveLine()); else applyData(d); flush(); },e=>{ loading=false; const m=errText(e);
     setSync("warn",e&&e.net&&DATA?`Offline · copy from ${fmtWhen(CACHE_AT)}`:m); }); }
 /* ---------- sign in with Google: the backend checks the account and gives this phone its own session key ---------- */
 const CLIENT_ID="816088287548-9r600bocno2f00uf2p319cdg0f8bcov7.apps.googleusercontent.com";
 let gsi=null;
 function loadGSI(){ return gsi||(gsi=new Promise((ok,bad)=>{ const s=document.createElement("script"); s.src="https://accounts.google.com/gsi/client"; s.async=true; s.onload=ok; s.onerror=()=>{ gsi=null; bad(); }; document.head.appendChild(s); })); }
-function askPass(msg,needLink){ const need=needLink||!API(); $("gLink").hidden=!need;
-  $("gMsg").textContent=need?"Open the private setup link once (or paste it here), then sign in with Google.":"Sign in with your Google account (once on this phone).";
-  $("gErr").textContent=msg||""; $("gate").hidden=false; $("gGo").hidden=!need;
-  if(need){ setTimeout(()=>$("gLink").focus(),50); $("gBtn").innerHTML=""; return; }
+function askPass(msg){ $("gErr").textContent=msg||""; $("gate").hidden=false;
   loadGSI().then(()=>{ google.accounts.id.initialize({client_id:CLIENT_ID,callback:onCred,ux_mode:"popup",auto_select:true,itp_support:true});
     const b=$("gBtn"); b.innerHTML=""; google.accounts.id.renderButton(b,{theme:"filled_blue",size:"large",shape:"pill",text:"signin_with",width:260}); })
   .catch(()=>{ $("gErr").textContent="Couldn't load Google sign-in. Check your internet and reopen Artha."; }); }
@@ -1543,8 +1553,7 @@ function onCred(resp){ $("gErr").textContent="Signing in…";
     e=>{ const m=String(e&&e.message||e);
       if(/Unknown action/i.test(m)){ $("gErr").textContent="Google sign-in isn't switched on in the backend yet."; return; }
       $("gErr").textContent=m.replace(/^SIGNIN:\s*/,""); }); }
-$("gForm").addEventListener("submit",e=>{ e.preventDefault();
-  if(!$("gLink").hidden){ if(!takeLink($("gLink").value)){ $("gErr").textContent="That doesn't look like the Artha setup link."; return; } $("gLink").value=""; askPass(); } });
+$("gForm").addEventListener("submit",e=>e.preventDefault());
 
 /* ---------- app lock: the phone's own fingerprint / face check (WebAuthn, nothing leaves the phone) ---------- */
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -1797,7 +1806,7 @@ $("dInbox").onclick=fromDrawer(()=>{ const L2=recs("inbox").filter(r=>r.d.status
   openE(`<div class="t big">Claude inbox</div><div class="s" style="text-align:left">Bond screenshots and policies you upload wait here until Claude reads them. Tap Process now, paste the copied message in the chat that opens, and send it.</div>${L2.length?`<div class="list">${L2.map(inboxRow).join("")}</div><button class="go" type="button" id="iAll">Process now</button>`:`<div class="empty">Nothing waiting.</div>`}${closeBtn}`);
   const b=$("iAll"); if(b) b.onclick=processNow; });
 $("forgetBtn").onclick=fromDrawer(()=>{ if(OUT.length){ showToast("Some changes are still waiting to sync. Go online first, then try again.",4500); return; }
-  confirmSheet("Forget this phone?","Artha will sign out here and forget its saved copy and fingerprint lock. You'll need the private setup link and Google sign-in to open it again. Nothing in your sheet is deleted.","Forget this phone",()=>{
+  confirmSheet("Forget this phone?","Artha will sign out here and forget its saved copy and fingerprint lock. You'll need to sign in with Google to open it again. Nothing in your sheet is deleted.","Forget this phone",()=>{
     const done=()=>{ ["api","pass","tok","me","email","bioId","bioAsked","cache","cacheAt","outbox","failed","issues","snap"].forEach(k=>{ try{localStorage.removeItem("artha:"+k);}catch(e){} }); location.reload(); };
     if(store.get("tok","")) call("logout").then(done,done); else done(); }); });
 function eye(){ $("eyeP").setAttribute("d",HIDE?"M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.6 6.6C3.9 8.3 2 12 2 12s3.6 6 10 6c1.6 0 3-.3 4.3-.9":"M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"); $("eyeBtn").setAttribute("aria-label",HIDE?"Show amounts":"Hide amounts"); }

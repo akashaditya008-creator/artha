@@ -1,1 +1,1 @@
-{"v": "3.13.6", "note": "Motilal Oswal Midcap priced on the right fund (it was reading Motilal Oswal Large and Midcap); Edelweiss US Tech on its Regular plan, Zerodha LargeMidcap 250 gets a live NAV, and stale NAVs (SBI Contra, UTI Nifty 50 and others) refresh again"}
+{"v": "3.13.8", "note": "Repayments in the bell now say whose account they are due in, Choti or Aditya"}
